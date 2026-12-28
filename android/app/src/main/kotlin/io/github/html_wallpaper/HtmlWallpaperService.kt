@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
+import android.view.Choreographer
 import android.view.SurfaceHolder
 import android.view.View
 import android.webkit.WebChromeClient
@@ -41,7 +42,7 @@ class HtmlWallpaperService : WallpaperService() {
         private const val colorRefreshIntervalMillis = 120_000L
 
         // 静态壁纸大幅降低刷新频率以节省内存与电量
-        private const val ANIM_FRAME_INTERVAL_MS = 33L          // ~30fps 用于动态壁纸
+        private const val ANIM_FRAME_INTERVAL_MS = 16L          // ~60fps (fallback; VSync via Choreographer) 用于动态壁纸
         private const val STATIC_FRAME_INTERVAL_MS = 5000L      // 5s 用于静态壁纸
         private const val SYSTEM_INFO_INTERVAL_MS = 15000L      // 15s 默认系统信息
         private const val STATIC_SYSTEM_INFO_INTERVAL_MS = 60000L // 60s 静态壁纸系统信息
@@ -105,6 +106,16 @@ class HtmlWallpaperService : WallpaperService() {
 
     inner class HtmlWallpaperEngine : Engine() {
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val choreographer: Choreographer by lazy { Choreographer.getInstance() }
+        private var frameCallbackPosted = false
+        private val frameCallback = Choreographer.FrameCallback {
+            frameCallbackPosted = false
+            if (!isVisible || isStaticWallpaper) {
+                return@FrameCallback
+            }
+            renderFrame()
+            scheduleNextFrame()
+        }
         private val renderTicker = object : Runnable {
             override fun run() {
                 renderFrame()
@@ -367,7 +378,7 @@ class HtmlWallpaperService : WallpaperService() {
                     scheduleColorRefresh(immediate = false)
                 }
             } else {
-                mainHandler.removeCallbacks(renderTicker)
+                cancelFrameLoop()
                 mainHandler.removeCallbacks(colorTicker)
                 mainHandler.removeCallbacks(systemInfoTicker)
                 mainHandler.post {
@@ -378,7 +389,7 @@ class HtmlWallpaperService : WallpaperService() {
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            mainHandler.removeCallbacks(renderTicker)
+            cancelFrameLoop()
             mainHandler.removeCallbacks(colorTicker)
             mainHandler.removeCallbacks(systemInfoTicker)
             super.onSurfaceDestroyed(holder)
@@ -405,13 +416,27 @@ class HtmlWallpaperService : WallpaperService() {
             }
         }
 
+        private fun cancelFrameLoop() {
+            mainHandler.removeCallbacks(renderTicker)
+            if (frameCallbackPosted) {
+                choreographer.removeFrameCallback(frameCallback)
+                frameCallbackPosted = false
+            }
+        }
+
         private fun scheduleNextFrame() {
             if (!isVisible) {
+                cancelFrameLoop()
                 return
             }
-            mainHandler.removeCallbacks(renderTicker)
-            val interval = if (isStaticWallpaper) STATIC_FRAME_INTERVAL_MS else ANIM_FRAME_INTERVAL_MS
-            mainHandler.postDelayed(renderTicker, interval)
+            if (isStaticWallpaper) {
+                cancelFrameLoop()
+                mainHandler.postDelayed(renderTicker, STATIC_FRAME_INTERVAL_MS)
+            } else if (!frameCallbackPosted) {
+                mainHandler.removeCallbacks(renderTicker)
+                frameCallbackPosted = true
+                choreographer.postFrameCallback(frameCallback)
+            }
         }
 
         private fun scheduleColorRefresh(immediate: Boolean = false) {
