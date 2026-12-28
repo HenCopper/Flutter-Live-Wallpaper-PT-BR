@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -94,7 +95,7 @@ class WallpaperCatalog {
       subtitle = 'Arquivo de vídeo';
     } else if (['html', 'htm'].contains(extension)) {
       mediaType = WallpaperMediaType.html;
-      htmlContent = await file.readAsString();
+      htmlContent = utf8.decode(await file.readAsBytes(), allowMalformed: true);
       subtitle = 'Papel de parede HTML';
     } else {
       // 默认当作图片处理
