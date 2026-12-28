@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -26,8 +26,17 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter build apk --release
 
+      - name: Rename APK with version and build info
+        id: meta
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          NAME="Flutter-Live-Wallpaper-PT-BR-v${VER}-b${{ github.run_number }}-${SHA}"
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/${NAME}.apk"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: html-wallpaper-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: ${{ steps.meta.outputs.name }}
+          path: build/app/outputs/flutter-apk/${{ steps.meta.outputs.name }}.apk
           if-no-files-found: error
